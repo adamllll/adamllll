@@ -14,26 +14,42 @@ concurrency:
 
 jobs:
   render:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Check out profile repository
         uses: actions/checkout@v5
 
-      - name: Render contribution identity
+      - name: Verify workshop plates on main
+        run: git ls-files --error-unmatch assets/src/pelican-{day,night}.jpg
+
+      - name: Render pelican profile
         env:
           PROFILE_LOGIN: adamllll
           GH_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN || github.token }}
-        run: python3 scripts/render_profile_activity.py
+        run: python3 scripts/render_pelican_profile.py --output-dir /tmp/pelican-output
 
-      - name: Commit only when the visual changed
+      - name: Publish only changed artwork
+        shell: bash
         run: |
-          if git diff --quiet -- assets/profile-activity.svg; then
-            echo "Profile activity is already current."
-            exit 0
+          set -euo pipefail
+          mkdir -p /tmp/profile/assets
+          cp /tmp/pelican-output/pelican-{day,night}.svg /tmp/profile/assets/
+          remote=$(git ls-remote --heads origin refs/heads/output)
+          if [[ -n "$remote" ]]; then
+            git fetch --depth=1 origin refs/heads/output:refs/remotes/origin/output
+            mkdir /tmp/previous
+            git archive origin/output | tar -x -C /tmp/previous
+            if diff -qr /tmp/previous /tmp/profile; then
+              echo "Pelican profile is current."
+              exit 0
+            fi
           fi
 
+          git switch --orphan output
+          cp -r /tmp/profile/assets .
+          git add -f assets/pelican-{day,night}.svg
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/profile-activity.svg
-          git commit -m "chore(profile): refresh activity identity"
-          git push
+          git commit -m "Refresh pelican profile"
+          git push --force origin output
